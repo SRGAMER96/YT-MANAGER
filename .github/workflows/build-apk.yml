@@ -10,7 +10,7 @@ on:
 jobs:
   build-apk:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
 
     steps:
       - name: Checkout repository
@@ -22,36 +22,93 @@ jobs:
           distribution: temurin
           java-version: '21'
 
+      - name: Setup Android SDK & Accept Licenses
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          if [ -z "$SDK_ROOT" ]; then
+            SDK_ROOT="/usr/local/lib/android/sdk"
+          fi
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+
+          SDKMANAGER=""
+          for candidate in \
+            "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" \
+            "$SDK_ROOT/cmdline-tools/bin/sdkmanager" \
+            $(find "$SDK_ROOT/cmdline-tools" -maxdepth 3 -name sdkmanager 2>/dev/null); do
+            if [ -x "$candidate" ]; then
+              SDKMANAGER="$candidate"
+              break
+            fi
+          done
+
+          if [ -z "$SDKMANAGER" ]; then
+            echo "sdkmanager not found under $SDK_ROOT"
+            exit 1
+          fi
+
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null || true
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platform-tools" "platforms;android-36.1" "build-tools;36.0.0"
+
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
       - name: Restore debug signing keystore
         run: |
           if [ -f debug.keystore.base64 ]; then
-            base64 -d debug.keystore.base64 > debug.keystore
+            tr -d '\r\n ' < debug.keystore.base64 | base64 -d > debug.keystore
           elif [ ! -f debug.keystore ]; then
             keytool -genkeypair -v -keystore debug.keystore -storepass android \
               -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 \
               -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
           fi
+          keytool -list -keystore debug.keystore -storepass android >/dev/null
 
       - name: Configure .env from GitHub Secrets (optional)
         env:
           SECRET_YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
           SECRET_YOUTUBE_OAUTH_CLIENT_ID: ${{ secrets.YOUTUBE_OAUTH_CLIENT_ID }}
         run: |
-          cp .env.example .env
-          if [ -n "$SECRET_YOUTUBE_API_KEY" ]; then
-            sed -i "s|^YOUTUBE_API_KEY=.*|YOUTUBE_API_KEY=$SECRET_YOUTUBE_API_KEY|" .env
-          fi
-          if [ -n "$SECRET_YOUTUBE_OAUTH_CLIENT_ID" ]; then
-            sed -i "s|^YOUTUBE_OAUTH_CLIENT_ID=.*|YOUTUBE_OAUTH_CLIENT_ID=$SECRET_YOUTUBE_OAUTH_CLIENT_ID|" .env
-          fi
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+
+          text = Path(".env.example").read_text(encoding="utf-8")
+          api_key = os.environ.get("SECRET_YOUTUBE_API_KEY", "").strip()
+          client_id = os.environ.get("SECRET_YOUTUBE_OAUTH_CLIENT_ID", "").strip()
+
+          lines = []
+          for line in text.splitlines():
+              if line.startswith("YOUTUBE_API_KEY=") and api_key:
+                  lines.append(f"YOUTUBE_API_KEY={api_key}")
+              elif line.startswith("YOUTUBE_OAUTH_CLIENT_ID=") and client_id:
+                  lines.append(f"YOUTUBE_OAUTH_CLIENT_ID={client_id}")
+              else:
+                  lines.append(line)
+          Path(".env").write_text("\n".join(lines) + "\n", encoding="utf-8")
+          PY
 
       - name: Build Debug APK
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon --stacktrace
+          set -o pipefail
+          ./gradlew assembleDebug \
+            --no-daemon \
+            --no-configuration-cache \
+            --max-workers=2 \
+            -Dorg.gradle.jvmargs="-Xmx2560m -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8" \
+            --console=plain \
+            --stacktrace 2>&1 | tee gradle-build.log
+
+      - name: Publish failure tail to Job Summary
+        if: failure()
+        run: |
+          {
+            echo "### Gradle Build Error Tail"
+            echo '```'
+            tail -n 80 gradle-build.log || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
