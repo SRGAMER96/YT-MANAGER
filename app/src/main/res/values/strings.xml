@@ -1,0 +1,11 @@
+<resources>
+    <string name="app_name">YouTube Manager</string>
+    <string name="brand_title">YOUTUBE MANAGER</string>
+    <string name="brand_tagline">Multi-Channel Creator Studio</string>
+    <string name="sign_in_google">Sign in with Google</string>
+    <string name="sign_out">Sign Out</string>
+    <string name="oauth_redirect_uri" translatable="false">com.aistudio.youtubemanager.kvtxmp:/oauth2redirect</string>
+    <string name="no_active_channel">No channel selected</string>
+    <string name="connect_channel_cta">Connect YouTube Channel</string>
+    <string name="error_generic">Something went wrong. Please retry.</string>
+</resources>

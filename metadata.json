@@ -1,0 +1,6 @@
+{
+  "name": "YouTube Manager",
+  "description": "Multi-channel YouTube Management Platform with Google Sign-In, per-channel OAuth isolation, analytics, resumable uploads, AI SEO, video analyzer, thumbnails, playlists, comments, research, and MCP tools.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

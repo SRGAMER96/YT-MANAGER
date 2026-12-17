@@ -1,0 +1,198 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.userId == userId &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+        (!('email' in data) || (data.email is string && data.email.size() <= 160)) &&
+        (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 500)) &&
+        (!('activeChannelId' in data) || (data.activeChannelId is string && data.activeChannelId.size() <= 128)) &&
+        (!('defaultChannelId' in data) || (data.defaultChannelId is string && data.defaultChannelId.size() <= 128)) &&
+        data.darkTheme is bool &&
+        data.reducedMotion is bool &&
+        data.compactMetrics is bool &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidConnectedChannel(data, userId, channelId) {
+      return data.userId == userId &&
+        data.channelId == channelId &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        (!('customUrl' in data) || (data.customUrl is string && data.customUrl.size() <= 120)) &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 5000)) &&
+        (!('thumbnailUrl' in data) || (data.thumbnailUrl is string && data.thumbnailUrl.size() <= 500)) &&
+        (!('googleAccountEmail' in data) || (data.googleAccountEmail is string && data.googleAccountEmail.size() <= 160)) &&
+        data.connectionStatus in ['CONNECTED', 'TOKEN_EXPIRED', 'DISCONNECTED'] &&
+        data.defaultChannel is bool &&
+        data.subscriberCount is int && data.subscriberCount >= 0 &&
+        data.viewCount is int && data.viewCount >= 0 &&
+        data.videoCount is int && data.videoCount >= 0 &&
+        data.hiddenSubscriberCount is bool &&
+        (!('lastSyncedAt' in data) || isValidTimestamp(data.lastSyncedAt)) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidUploadJob(data, userId) {
+      return data.userId == userId &&
+        data.channelId is string && data.channelId.size() >= 1 && data.channelId.size() <= 128 &&
+        data.sourceType in ['LOCAL_FILE', 'DIRECT_URL'] &&
+        data.sourceLabel is string && data.sourceLabel.size() >= 1 && data.sourceLabel.size() <= 300 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        data.privacyStatus in ['private', 'unlisted', 'public'] &&
+        data.status in ['QUEUED', 'UPLOADING', 'COMPLETED', 'FAILED'] &&
+        data.progressPercent is int && data.progressPercent >= 0 && data.progressPercent <= 100 &&
+        (!('youtubeVideoId' in data) || (data.youtubeVideoId is string && data.youtubeVideoId.size() <= 64)) &&
+        (!('errorMessage' in data) || (data.errorMessage is string && data.errorMessage.size() <= 500)) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAppNotification(data, userId) {
+      return data.userId == userId &&
+        (!('channelId' in data) || (data.channelId is string && data.channelId.size() <= 128)) &&
+        data.severity in ['INFO', 'SUCCESS', 'WARNING', 'ERROR'] &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        data.message is string && data.message.size() >= 1 && data.message.size() <= 500 &&
+        data.read is bool &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidActivityLog(data, userId) {
+      return data.userId == userId &&
+        (!('channelId' in data) || (data.channelId is string && data.channelId.size() <= 128)) &&
+        data.action is string && data.action.size() >= 1 && data.action.size() <= 64 &&
+        data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 300 &&
+        data.outcome in ['SUCCESS', 'FAILED', 'CANCELLED'] &&
+        isValidTimestamp(data.createdAt);
+    }
+
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().keys().hasAll(['userId', 'displayName', 'darkTheme', 'reducedMotion', 'compactMetrics', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'email', 'photoUrl', 'activeChannelId', 'defaultChannelId', 'darkTheme', 'reducedMotion', 'compactMetrics', 'createdAt', 'updatedAt']) &&
+                       isValidUserProfile(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoUrl', 'activeChannelId', 'defaultChannelId', 'darkTheme', 'reducedMotion', 'compactMetrics', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      match /channels/{channelId} {
+        allow get: if isOwner(userId) && isValidId(channelId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(channelId) &&
+                         incoming().keys().hasAll(['userId', 'channelId', 'title', 'connectionStatus', 'defaultChannel', 'subscriberCount', 'viewCount', 'videoCount', 'hiddenSubscriberCount', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'channelId', 'title', 'customUrl', 'description', 'thumbnailUrl', 'googleAccountEmail', 'connectionStatus', 'defaultChannel', 'subscriberCount', 'viewCount', 'videoCount', 'hiddenSubscriberCount', 'lastSyncedAt', 'createdAt', 'updatedAt']) &&
+                         isValidConnectedChannel(incoming(), userId, channelId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(channelId) &&
+                         isValidConnectedChannel(incoming(), userId, channelId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().channelId == existing().channelId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'customUrl', 'description', 'thumbnailUrl', 'googleAccountEmail', 'connectionStatus', 'defaultChannel', 'subscriberCount', 'viewCount', 'videoCount', 'hiddenSubscriberCount', 'lastSyncedAt', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(channelId);
+      }
+
+      match /uploadJobs/{jobId} {
+        allow get: if isOwner(userId) && isValidId(jobId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(jobId) &&
+                         incoming().keys().hasAll(['userId', 'channelId', 'sourceType', 'sourceLabel', 'title', 'privacyStatus', 'status', 'progressPercent', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'channelId', 'sourceType', 'sourceLabel', 'title', 'privacyStatus', 'status', 'progressPercent', 'youtubeVideoId', 'errorMessage', 'createdAt', 'updatedAt']) &&
+                         isValidUploadJob(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(jobId) &&
+                         isValidUploadJob(incoming(), userId) &&
+                         existing().status != 'COMPLETED' &&
+                         incoming().userId == existing().userId &&
+                         incoming().channelId == existing().channelId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'progressPercent', 'youtubeVideoId', 'errorMessage', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(jobId);
+      }
+
+      match /notifications/{notifId} {
+        allow get: if isOwner(userId) && isValidId(notifId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(notifId) &&
+                         incoming().keys().hasAll(['userId', 'severity', 'title', 'message', 'read', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'channelId', 'severity', 'title', 'message', 'read', 'createdAt', 'updatedAt']) &&
+                         isValidAppNotification(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(notifId) &&
+                         isValidAppNotification(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['read', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(notifId);
+      }
+
+      match /activityLogs/{logId} {
+        allow get: if isOwner(userId) && isValidId(logId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(logId) &&
+                         incoming().keys().hasAll(['userId', 'action', 'summary', 'outcome', 'createdAt']) &&
+                         incoming().keys().hasOnly(['userId', 'channelId', 'action', 'summary', 'outcome', 'createdAt']) &&
+                         isValidActivityLog(incoming(), userId);
+
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(logId);
+      }
+    }
+  }
+}

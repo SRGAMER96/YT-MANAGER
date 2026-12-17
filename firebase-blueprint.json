@@ -1,0 +1,123 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user profile, active channel selection, and UI preferences.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "displayName": { "type": "string", "description": "Display name from Google Sign-In." },
+        "email": { "type": "string", "description": "Optional email address." },
+        "photoUrl": { "type": "string", "description": "Optional Google profile avatar URL." },
+        "activeChannelId": { "type": "string", "description": "Currently selected YouTube channel ID." },
+        "defaultChannelId": { "type": "string", "description": "Default YouTube channel ID." },
+        "darkTheme": { "type": "boolean", "description": "Whether dark studio theme is active." },
+        "reducedMotion": { "type": "boolean", "description": "Whether reduced-motion animations are enabled." },
+        "compactMetrics": { "type": "boolean", "description": "Whether compact metric layout is active." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Creation server timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Last update server timestamp." }
+      },
+      "required": ["userId", "displayName", "darkTheme", "reducedMotion", "compactMetrics", "createdAt", "updatedAt"]
+    },
+    "ConnectedChannel": {
+      "title": "ConnectedChannel",
+      "description": "Metadata and public stats for a connected YouTube channel. OAuth tokens remain encrypted on-device.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "channelId": { "type": "string", "description": "Unique YouTube channel ID." },
+        "title": { "type": "string", "description": "YouTube channel title." },
+        "customUrl": { "type": "string", "description": "Channel handle or custom URL." },
+        "description": { "type": "string", "description": "Channel description." },
+        "thumbnailUrl": { "type": "string", "description": "Channel avatar URL." },
+        "googleAccountEmail": { "type": "string", "description": "Associated Google account label if available." },
+        "connectionStatus": {
+          "type": "string",
+          "enum": ["CONNECTED", "TOKEN_EXPIRED", "DISCONNECTED"],
+          "description": "OAuth connection status for this channel."
+        },
+        "defaultChannel": { "type": "boolean", "description": "Whether this is the default channel." },
+        "subscriberCount": { "type": "integer", "description": "Channel subscriber count." },
+        "viewCount": { "type": "integer", "description": "Channel lifetime views." },
+        "videoCount": { "type": "integer", "description": "Total uploaded video count." },
+        "hiddenSubscriberCount": { "type": "boolean", "description": "Whether subscriber count is hidden on YouTube." },
+        "lastSyncedAt": { "type": "string", "format": "date-time", "description": "Last API sync timestamp." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Creation server timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Last update server timestamp." }
+      },
+      "required": ["userId", "channelId", "title", "connectionStatus", "defaultChannel", "subscriberCount", "viewCount", "videoCount", "hiddenSubscriberCount", "createdAt", "updatedAt"]
+    },
+    "UploadJob": {
+      "title": "UploadJob",
+      "description": "Tracked resumable upload job for a target channel.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "channelId": { "type": "string" },
+        "sourceType": { "type": "string", "enum": ["LOCAL_FILE", "DIRECT_URL"] },
+        "sourceLabel": { "type": "string" },
+        "title": { "type": "string" },
+        "privacyStatus": { "type": "string", "enum": ["private", "unlisted", "public"] },
+        "status": { "type": "string", "enum": ["QUEUED", "UPLOADING", "COMPLETED", "FAILED"] },
+        "progressPercent": { "type": "integer" },
+        "youtubeVideoId": { "type": "string" },
+        "errorMessage": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "channelId", "sourceType", "sourceLabel", "title", "privacyStatus", "status", "progressPercent", "createdAt", "updatedAt"]
+    },
+    "AppNotification": {
+      "title": "AppNotification",
+      "description": "In-app notification record for uploads, OAuth expiration, and quota events.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "channelId": { "type": "string" },
+        "severity": { "type": "string", "enum": ["INFO", "SUCCESS", "WARNING", "ERROR"] },
+        "title": { "type": "string" },
+        "message": { "type": "string" },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "severity", "title", "message", "read", "createdAt", "updatedAt"]
+    },
+    "ActivityLog": {
+      "title": "ActivityLog",
+      "description": "Immutable audit log entry for sensitive channel, upload, OAuth, and MCP actions.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "channelId": { "type": "string" },
+        "action": { "type": "string" },
+        "summary": { "type": "string" },
+        "outcome": { "type": "string", "enum": ["SUCCESS", "FAILED", "CANCELLED"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "action", "summary", "outcome", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner user profile, active channel pointer, and settings."
+    },
+    "/users/{userId}/channels/{channelId}": {
+      "schema": { "$ref": "#/entities/ConnectedChannel" },
+      "description": "Connected YouTube channels scoped to the authenticated user."
+    },
+    "/users/{userId}/uploadJobs/{jobId}": {
+      "schema": { "$ref": "#/entities/UploadJob" },
+      "description": "Upload history and resumable upload job states."
+    },
+    "/users/{userId}/notifications/{notifId}": {
+      "schema": { "$ref": "#/entities/AppNotification" },
+      "description": "User notification feed."
+    },
+    "/users/{userId}/activityLogs/{logId}": {
+      "schema": { "$ref": "#/entities/ActivityLog" },
+      "description": "Audit log of actions per user."
+    }
+  }
+}
