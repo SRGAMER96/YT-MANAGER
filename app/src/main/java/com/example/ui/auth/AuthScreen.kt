@@ -26,6 +26,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BarChart
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -35,6 +36,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -51,10 +53,13 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
@@ -73,6 +78,7 @@ fun AuthScreen(
     onAuthSuccess: () -> Unit,
 ) {
     val context = LocalContext.current
+    val clipboardManager = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
     val scrollState = rememberScrollState()
     val credentialManager = remember(context) { CredentialManager.create(context) }
@@ -81,6 +87,8 @@ fun AuthScreen(
     var isCheckingAutoSignIn by remember { mutableStateOf(true) }
     var statusText by remember { mutableStateOf("Checking Google Session...") }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var diagnosticSha1 by remember { mutableStateOf<String?>(null) }
+    var copiedSha1 by remember { mutableStateOf(false) }
 
     LaunchedEffect(errorMessage) {
         if (!errorMessage.isNullOrBlank()) {
@@ -244,18 +252,51 @@ fun AuthScreen(
                             .fillMaxWidth()
                             .padding(bottom = 14.dp),
                     ) {
-                        Text(
-                            text = errorMessage.orEmpty(),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = Color(0xFFFCA5A5),
-                            modifier = Modifier.padding(14.dp),
-                        )
+                        Column(modifier = Modifier.padding(14.dp)) {
+                            Text(
+                                text = errorMessage.orEmpty(),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = Color(0xFFFCA5A5),
+                            )
+                            if (!diagnosticSha1.isNullOrBlank()) {
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Text(
+                                    text = "APK SHA-1: $diagnosticSha1",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = StudioCyan,
+                                )
+                                Spacer(modifier = Modifier.height(8.dp))
+                                OutlinedButton(
+                                    onClick = {
+                                        clipboardManager.setText(AnnotatedString(diagnosticSha1.orEmpty()))
+                                        copiedSha1 = true
+                                    },
+                                    border = BorderStroke(1.dp, StudioCyan.copy(alpha = 0.6f)),
+                                    modifier = Modifier.testTag("copy_sha1_button"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ContentCopy,
+                                        contentDescription = "Copy APK SHA-1 fingerprint",
+                                        tint = StudioCyan,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = if (copiedSha1) "Copied SHA-1" else "Copy SHA-1",
+                                        color = StudioCyan,
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
 
                 Button(
                     onClick = {
                         errorMessage = null
+                        diagnosticSha1 = null
+                        copiedSha1 = false
                         statusText = "Signing in..."
                         isLoading = true
                         onGoogleSignInClicked(
@@ -265,9 +306,10 @@ fun AuthScreen(
                                 isLoading = false
                                 onAuthSuccess()
                             },
-                            onAuthError = { msg ->
+                            onAuthError = { msg, sha1 ->
                                 isLoading = false
                                 errorMessage = msg
+                                diagnosticSha1 = sha1
                             },
                             scope = scope,
                             onAuthCancelled = {

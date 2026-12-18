@@ -3,7 +3,10 @@ package com.example.ui.auth
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.pm.PackageManager
+import android.os.Build
 import android.util.Log
+import java.security.MessageDigest
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
@@ -92,21 +95,75 @@ fun attemptAutoSignIn(
     }
 }
 
+private const val EXPECTED_FIREBASE_SHA1 = "2D:C7:3E:AE:0B:A9:42:83:62:9C:37:28:99:32:92:4C:9F:85:D1:21"
+
+@Suppress("DEPRECATION")
+fun getAppSigningSha1(context: Context): String? {
+    return try {
+        val pm = context.packageManager
+        val signatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val info = pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+            val signingInfo = info.signingInfo ?: return null
+            if (signingInfo.hasMultipleSigners()) signingInfo.apkContentsSigners else signingInfo.signingCertificateHistory
+        } else {
+            val info = pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNATURES)
+            info.signatures
+        }
+        val certBytes = signatures?.firstOrNull()?.toByteArray() ?: return null
+        val digest = MessageDigest.getInstance("SHA-1").digest(certBytes)
+        digest.joinToString(":") { byte -> "%02X".format(byte) }
+    } catch (e: Exception) {
+        Log.w("Auth", "Could not inspect APK signing SHA-1: ${e.message}")
+        null
+    }
+}
+
+private fun isGmsAuthFailureMessage(detail: String?): Boolean {
+    if (detail.isNullOrBlank()) return false
+    val lower = detail.lowercase()
+    return lower.contains("[16]") ||
+        lower.contains("reauth") ||
+        lower.contains("developer") ||
+        lower.contains("10:") ||
+        lower.contains("16:") ||
+        lower.contains("failed") ||
+        lower.contains("error")
+}
+
+private fun buildAuthDiagnosticMessage(context: Context, rawDetail: String): Pair<String, String?> {
+    val actualSha1 = getAppSigningSha1(context)
+    val sha1Mismatch = actualSha1 != null && !actualSha1.equals(EXPECTED_FIREBASE_SHA1, ignoreCase = true)
+    val msg = when {
+        sha1Mismatch ->
+            "Google Sign-In failed ($rawDetail).\n\n" +
+                "This APK's signing SHA-1 ($actualSha1) does not match Firebase ($EXPECTED_FIREBASE_SHA1). " +
+                "Add this SHA-1 in Firebase Console > Project Settings > Your Android App (com.aistudio.youtubemanager.kvtxmp), " +
+                "or install the APK built in AI Studio."
+        actualSha1 != null ->
+            "Google Sign-In failed ($rawDetail).\n\n" +
+                "APK SHA-1 matches Firebase ($actualSha1). " +
+                "Your device's Google account session may need re-authentication: check Google Play Services updates, " +
+                "ensure device time is automatic, or remove and re-add your Google account in Android Settings."
+        else -> "Google Sign-In failed: $rawDetail"
+    }
+    return msg to actualSha1
+}
+
 fun onGoogleSignInClicked(
     context: Context,
     credentialManager: CredentialManager,
     onAuthSuccess: () -> Unit,
-    onAuthError: (String) -> Unit,
+    onAuthError: (String, String?) -> Unit,
     scope: CoroutineScope,
     onAuthCancelled: () -> Unit = {},
     onStatusUpdate: (String) -> Unit = {},
 ) {
     val activity = context.findActivity() ?: run {
-        onAuthError("Unable to launch Google Sign-In without an Activity context")
+        onAuthError("Unable to launch Google Sign-In without an Activity context", null)
         return
     }
     val clientId = resolveDefaultWebClientId(context) ?: run {
-        onAuthError("Google Sign-In configuration missing: add app/google-services.json or configure Firebase")
+        onAuthError("Google Sign-In configuration missing: add app/google-services.json or configure Firebase", null)
         return
     }
 
@@ -120,10 +177,12 @@ fun onGoogleSignInClicked(
                     .build()
                 credentialManager.getCredential(activity, primaryRequest).credential
             } catch (primaryErr: GetCredentialException) {
-                if (primaryErr is GetCredentialCancellationException) {
+                val primaryDetail = primaryErr.errorMessage?.toString() ?: primaryErr.message
+                if (primaryErr is GetCredentialCancellationException && !isGmsAuthFailureMessage(primaryDetail)) {
                     throw primaryErr
                 }
-                Log.w("Auth", "Primary GetSignInWithGoogleOption failed (${primaryErr.type}), trying GetGoogleIdOption fallback", primaryErr)
+                Log.w("Auth", "Primary GetSignInWithGoogleOption failed (${primaryErr.type}: $primaryDetail), trying GetGoogleIdOption fallback", primaryErr)
+                runCatching { credentialManager.clearCredentialState(ClearCredentialStateRequest()) }
                 val fallbackOption = GetGoogleIdOption.Builder()
                     .setFilterByAuthorizedAccounts(false)
                     .setServerClientId(clientId)
@@ -141,24 +200,30 @@ fun onGoogleSignInClicked(
                 Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
                 onAuthSuccess()
             } else {
-                onAuthError("Unexpected credential type returned by Google Sign-In.")
+                onAuthError("Unexpected credential type returned by Google Sign-In.", null)
             }
         } catch (e: GetCredentialCancellationException) {
             Log.w("Auth", "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
-            val detail = e.errorMessage?.toString()?.takeIf { it.isNotBlank() }
-            if (detail != null) {
-                onAuthError("Google Sign-In cancelled: $detail")
+            val detail = e.errorMessage?.toString()?.takeIf { it.isNotBlank() } ?: e.message?.takeIf { it.isNotBlank() }
+            if (isGmsAuthFailureMessage(detail)) {
+                val (msg, sha1) = buildAuthDiagnosticMessage(context, detail!!)
+                onAuthError(msg, sha1)
+            } else if (detail != null && !detail.contains("cancelled by the user", ignoreCase = true)) {
+                val (msg, sha1) = buildAuthDiagnosticMessage(context, detail)
+                onAuthError(msg, sha1)
             } else {
                 onAuthCancelled()
             }
         } catch (e: NoCredentialException) {
             Log.e("Auth", "No Google credentials found", e)
-            onAuthError("No Google account available on device or app SHA-1 fingerprint mismatch in Firebase (${e.localizedMessage ?: "NoCredentialException"}). Add a Google account on your phone or use the APK built from AI Studio.")
+            val (msg, sha1) = buildAuthDiagnosticMessage(context, e.localizedMessage ?: "NoCredentialException")
+            onAuthError(msg, sha1)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.e("Auth", "Google Sign-In failed", e)
-            onAuthError(e.localizedMessage ?: "Sign in failed. Please try again.")
+            val (msg, sha1) = buildAuthDiagnosticMessage(context, e.localizedMessage ?: "Sign in failed")
+            onAuthError(msg, sha1)
         }
     }
 }
