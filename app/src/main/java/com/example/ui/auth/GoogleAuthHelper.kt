@@ -32,9 +32,10 @@ tailrec fun Context?.findActivity(): Activity? = when (this) {
 private fun resolveDefaultWebClientId(context: Context): String? {
     return try {
         val resId = context.resources.getIdentifier("default_web_client_id", "string", context.packageName)
-        if (resId != 0) context.getString(resId).takeIf { it.isNotBlank() } else null
+        val resValue = if (resId != 0) context.getString(resId).takeIf { it.isNotBlank() } else null
+        resValue ?: com.example.core.FirebaseRuntimeConfig.getRuntimeWebClientId(context)
     } catch (_: Exception) {
-        null
+        com.example.core.FirebaseRuntimeConfig.getRuntimeWebClientId(context)
     }
 }
 
