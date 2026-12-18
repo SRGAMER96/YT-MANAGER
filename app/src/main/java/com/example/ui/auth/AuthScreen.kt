@@ -74,11 +74,19 @@ fun AuthScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val scrollState = rememberScrollState()
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
     var isLoading by remember { mutableStateOf(false) }
     var isCheckingAutoSignIn by remember { mutableStateOf(true) }
+    var statusText by remember { mutableStateOf("Checking Google Session...") }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(errorMessage) {
+        if (!errorMessage.isNullOrBlank()) {
+            scrollState.animateScrollTo(scrollState.maxValue)
+        }
+    }
 
     LaunchedEffect(Unit) {
         attemptAutoSignIn(
@@ -110,7 +118,7 @@ fun AuthScreen(
             modifier = Modifier
                 .widthIn(max = 520.dp)
                 .fillMaxSize()
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(scrollState)
                 .padding(horizontal = 24.dp, vertical = 28.dp),
             verticalArrangement = Arrangement.SpaceBetween,
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -248,6 +256,7 @@ fun AuthScreen(
                 Button(
                     onClick = {
                         errorMessage = null
+                        statusText = "Signing in..."
                         isLoading = true
                         onGoogleSignInClicked(
                             context = context,
@@ -263,6 +272,10 @@ fun AuthScreen(
                             scope = scope,
                             onAuthCancelled = {
                                 isLoading = false
+                                errorMessage = "Google Sign-In was cancelled. Tap below to choose your Google account."
+                            },
+                            onStatusUpdate = { step ->
+                                statusText = step
                             },
                         )
                     },
@@ -285,7 +298,7 @@ fun AuthScreen(
                         )
                         Spacer(modifier = Modifier.width(12.dp))
                         Text(
-                            text = if (isCheckingAutoSignIn) "Checking Google Session..." else "Signing in...",
+                            text = if (isCheckingAutoSignIn) "Checking Google Session..." else statusText,
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                         )

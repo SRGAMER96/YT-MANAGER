@@ -107,7 +107,9 @@ class MainActivity : ComponentActivity() {
 
     private fun captureOAuthUri(intent: Intent?) {
         val data = intent?.data ?: return
-        if (data.scheme == "com.aistudio.youtubemanager.kvtxmp" && data.path == "/oauth2redirect") {
+        if (data.scheme == "com.aistudio.youtubemanager.kvtxmp" &&
+            (data.path == "/oauth2redirect" || data.host == "oauth2redirect")
+        ) {
             pendingOAuthUri.value = data
         }
     }
@@ -152,7 +154,7 @@ private fun AppNavigation(
     if (user == null) {
         YouTubeManagerTheme(darkTheme = true) {
             AuthScreen(
-                onAuthSuccess = { refreshTrigger++ }
+                onAuthSuccess = { /* authStateFlow automatically transitions to DashboardShell */ }
             )
         }
     } else {

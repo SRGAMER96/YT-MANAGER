@@ -45,6 +45,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -422,6 +423,16 @@ fun ChannelManagerScreen(
                     Text("Paste OAuth Redirect URL Manually", color = StudioCyan)
                 }
             }
+            if (uiState.isOAuthBusy) {
+                Spacer(modifier = Modifier.height(10.dp))
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = StudioCyan)
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    "Completing YouTube OAuth token exchange...",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = StudioCyan,
+                )
+            }
         }
 
         item {
@@ -595,7 +606,9 @@ fun ChannelManagerScreen(
     if (showManualCodeDialog) {
         ManualOAuthRedirectDialog(
             onSubmit = { rawUrl ->
-                viewModel.handleOAuthCallbackUri(Uri.parse(rawUrl.trim()))
+                runCatching { Uri.parse(rawUrl.trim()) }
+                    .onSuccess { viewModel.handleOAuthCallbackUri(it) }
+                    .onFailure { viewModel.showMessage("Invalid redirect URL format.") }
                 showManualCodeDialog = false
             },
             onDismiss = { showManualCodeDialog = false },
